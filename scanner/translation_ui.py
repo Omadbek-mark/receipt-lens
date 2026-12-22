@@ -33,7 +33,7 @@ def queue_translation() -> None:
 
 def render_translation(result: ProcessedDocument, document_key: str) -> None:
     state = st.session_state
-    with st.expander(tr("Translate receipt text")):
+    with st.container():
         key = configured_key()
         busy = state.get("receipt_busy", False)
         st.caption(

@@ -12,6 +12,7 @@ from scanner.pipeline import ProcessingError, process_document
 from scanner.public_access import RequestLimitExceeded, accept_upload, reserve
 from scanner.session import clear_session, document_key, export_key, sync_document
 from scanner.settings import APP_NAME, PROJECT_ROOT
+from scanner.theme import BRAND, apply_theme
 
 
 def queue_processing() -> None:
@@ -21,27 +22,42 @@ def queue_processing() -> None:
 
 
 def render() -> None:
-    st.set_page_config(page_title=APP_NAME, page_icon="📄", layout="wide")
-    with st.sidebar:
-        st.selectbox(
-            "Language / Til / 언어",
-            UI_LANGUAGES,
-            format_func=UI_LANGUAGES.__getitem__,
-            key="ui_language",
-            on_change=preserve_options,
-            disabled=st.session_state.get("receipt_busy", False)
-            or st.session_state.get("doc_processing", False),
-        )
+    st.set_page_config(page_title=APP_NAME, page_icon="🔎", layout="wide")
+    apply_theme()
+    busy = st.session_state.get("receipt_busy", False) or st.session_state.get(
+        "doc_processing", False
+    )
+    with st.container(
+        key="rl_header",
+        horizontal=True,
+        horizontal_alignment="distribute",
+        vertical_alignment="center",
+    ):
+        st.html(BRAND, width="content")
         workspace = st.radio(
             tr("Workspace"),
             ["Receipt expenses", "Document scanner"],
             format_func=option_labels(),
             key="workspace",
-            disabled=st.session_state.get("receipt_busy", False)
-            or st.session_state.get("doc_processing", False),
+            horizontal=True,
+            label_visibility="collapsed",
+            width="content",
+            disabled=busy,
         )
+        account_slot = st.container(key="rl_account", horizontal=True, vertical_alignment="center")
+        with account_slot:
+            st.selectbox(
+                "Language / Til / 언어",
+                UI_LANGUAGES,
+                format_func=UI_LANGUAGES.__getitem__,
+                key="ui_language",
+                on_change=preserve_options,
+                label_visibility="collapsed",
+                width=150,
+                disabled=busy,
+            )
     if workspace == "Receipt expenses":
-        render_expenses()
+        render_expenses(account_slot)
         return
     render_scanner()
 
@@ -49,10 +65,10 @@ def render() -> None:
 def render_scanner() -> None:
     state = st.session_state
     busy = state.get("doc_processing", False)
-    st.title(f"{APP_NAME} · {tr('Document scanner')}")
-    st.caption(tr("Straighten a page. Read its text. Keep it local."))
-    with st.sidebar:
-        st.header(tr("Your document"))
+    st.title(tr("Document scanner"))
+    st.caption(tr("Straighten a page. Read its text."))
+    controls, output = st.columns([1, 1.9], gap="medium")
+    with controls.container(key="rl_scan_controls"):
         source = st.radio(
             tr("Document source"),
             ["Upload an image", "Try a sample"],
@@ -92,17 +108,21 @@ def render_scanner() -> None:
             disabled=busy,
             help=tr("Enable this if the detected document border is wrong."),
         )
+        action = st.container()
         st.button(
             tr("Clear session"),
             on_click=lambda: clear_session(state),
             disabled=busy,
             width="stretch",
         )
-        st.caption(
-            tr("Images are processed on this computer. No cloud OCR API or document database.")
-        )
+        st.caption(tr("Images are processed on our server and are not saved to the database."))
         st.caption(tr("The first use of a language may download model files."))
 
+    with output.container(key="rl_scan_output"):
+        render_scan_output(state, source, language, uploaded, original, action)
+
+
+def render_scan_output(state, source, language, uploaded, original, action) -> None:
     data = None
     source_name = ""
     if source == "Try a sample" and language in LANGUAGES:
@@ -129,7 +149,7 @@ def render_scanner() -> None:
         st.error(tr(state["doc_error"]))
     if data is None:
         st.info(tr("Upload a printed, single-column page or try a sample to get started."))
-    st.button(
+    action.button(
         tr("Scan and read text"),
         type="primary",
         on_click=queue_processing,

@@ -75,6 +75,13 @@ def format_amount(minor: int, currency: str) -> str:
     return f"{Decimal(minor) / (10 ** CURRENCIES[currency]):.{CURRENCIES[currency]}f}"
 
 
+def display_amount(minor: int, currency: str) -> str:
+    """Group thousands for reading; exports keep format_amount's plain digits."""
+    whole, _, fraction = format_amount(minor, currency).partition(".")
+    grouped = f"{int(whole):,}".replace(",", "\u00a0")
+    return f"{grouped}.{fraction}" if fraction.strip("0") else grouped
+
+
 def currency_in(text: str) -> str | None:
     matches = set()
     if re.search(r"\bUSD\b|US\$", text, re.I):

@@ -2,26 +2,37 @@
 
 import sqlite3
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
 from hashlib import sha256
 from io import BytesIO
 
 import streamlit as st
 from PIL import Image
+from streamlit.delta_generator import DeltaGenerator
 
 from scanner.accounts import normalize_username
-from scanner.crop_ui import manual_crop
+from scanner.crop_ui import cached_preview, manual_crop
 from scanner.expense_reports import expense_csv, safe_csv_cell, summaries
 from scanner.expense_store import DuplicateReceipt, ExpenseStore
 from scanner.i18n import option_labels, tr
 from scanner.model_cache import load_session_engine
 from scanner.ocr import LANGUAGES
-from scanner.ocr_view import render_ocr_view
+from scanner.ocr_view import render_receipt_image, render_receipt_text
 from scanner.pipeline import ProcessedDocument, ProcessingError, process_document
 from scanner.public_access import RequestLimitExceeded, accept_upload, reserve
-from scanner.receipts import CATEGORIES, CURRENCIES, extract_receipt, format_amount, parse_amount
+from scanner.receipts import (
+    CATEGORIES,
+    CURRENCIES,
+    display_amount,
+    extract_receipt,
+    format_amount,
+    parse_amount,
+)
 from scanner.session import clear_session
-from scanner.settings import APP_NAME, PROJECT_ROOT, database_path
+from scanner.settings import PROJECT_ROOT, database_path
+from scanner.theme import render_lens
 from scanner.translation_ui import render_translation
 
 
@@ -36,7 +47,11 @@ def get_store() -> ExpenseStore:
     return ExpenseStore(database_path())
 
 
-def account_gate(store: ExpenseStore) -> tuple[str, str] | None:
+def open_scanner() -> None:
+    st.session_state["workspace"] = "Document scanner"
+
+
+def account_gate(store: ExpenseStore, account_slot: DeltaGenerator) -> tuple[str, str] | None:
     state = st.session_state
     account = state.get("auth_account")
     if account and (
@@ -45,15 +60,33 @@ def account_gate(store: ExpenseStore) -> tuple[str, str] | None:
         sign_out()
         account = None
     if account:
-        with st.sidebar:
+        with account_slot:
             st.caption(tr("Signed in as {username}").format(username=account[1]))
             st.button(tr("Sign out"), on_click=sign_out, disabled=state.get("receipt_busy", False))
         return account
-    st.caption(
-        tr(
-            "Sign in to save reviewed receipts and view your own expenses. Scanner-only mode is also available."
+    intro, picture = st.columns(2, gap="large", vertical_alignment="center")
+    with intro.container(key="rl_intro"):
+        st.title(tr("Read the receipt, keep the expense"), anchor=False)
+        st.write(
+            tr(
+                "Upload a photo. ReceiptLens reads the text, you check it, and the expense is saved to your account."
+            )
         )
-    )
+        with st.container(key="rl_login"):
+            render_account_forms(store)
+        st.button(
+            tr("Just need the text? Open the document scanner without an account."),
+            key="rl_open_scanner",
+            type="tertiary",
+            on_click=open_scanner,
+        )
+    with picture:
+        render_lens()
+    return None
+
+
+def render_account_forms(store: ExpenseStore) -> None:
+    state = st.session_state
     login, register = st.tabs([tr("Sign in"), tr("Create account")])
     with login:
         with st.form("auth_login", clear_on_submit=True):
@@ -61,7 +94,7 @@ def account_gate(store: ExpenseStore) -> tuple[str, str] | None:
             password = st.text_input(
                 tr("Password"), type="password", key="login_password", max_chars=128
             )
-            submitted = st.form_submit_button(tr("Sign in"))
+            submitted = st.form_submit_button(tr("Sign in"), type="primary", width="stretch")
         if submitted:
             try:
                 reserve("login")
@@ -79,7 +112,7 @@ def account_gate(store: ExpenseStore) -> tuple[str, str] | None:
             username = st.text_input(tr("New username"), max_chars=32)
             password = st.text_input(tr("New password"), type="password", max_chars=128)
             confirm = st.text_input(tr("Repeat password"), type="password", max_chars=128)
-            submitted = st.form_submit_button(tr("Create account"))
+            submitted = st.form_submit_button(tr("Create account"), type="primary", width="stretch")
         if submitted:
             try:
                 if password != confirm:
@@ -92,7 +125,6 @@ def account_gate(store: ExpenseStore) -> tuple[str, str] | None:
                 st.rerun()
             except ValueError as error:
                 st.error(tr(str(error)))
-    return None
 
 
 def request_receipt() -> None:
@@ -123,57 +155,74 @@ def render_review(store: ExpenseStore, owner: str, data: bytes, result: Processe
     proposal = state["receipt_proposal"]
     for warning in result.warnings:
         st.warning(tr(warning))
-    st.subheader(tr("Review before saving"))
+    st.title(tr("Review before saving"), anchor=False)
     st.caption(
         tr(
             "OCR uses AI. Field and category suggestions use rules and may be wrong. Nothing is saved until you confirm."
         )
     )
-    render_ocr_view(
-        result, "receipt_lines_" + sha256(state["receipt_key"].encode()).hexdigest()[:16]
-    )
-    render_translation(result, state["receipt_key"])
-    with st.expander(tr("Evidence for field suggestions")):
-        for field, evidence in proposal.evidence.items():
-            label = {
-                "merchant": "Merchant",
-                "purchased_on": "Date",
-                "amount": "Amount",
-                "currency": "Currency",
-            }[field]
-            st.write(
-                f"{tr(label)}: {tr(evidence) if evidence == 'Explicit currency marker in receipt text.' else evidence}"
-            )
-        for warning in proposal.warnings:
-            st.caption(tr(warning))
-    st.subheader(tr("Confirm expense fields"))
+    lines_key = "receipt_lines_" + sha256(state["receipt_key"].encode()).hexdigest()[:16]
+    picture, review = st.columns([1, 1.15], gap="medium")
+    with review.container(key="rl_review"):
+        fields_tab, text_tab, translation_tab = st.tabs(
+            [tr("Expense fields"), tr("Receipt text"), tr("Translation")]
+        )
+        with fields_tab:
+            render_fields(store, owner, data, result)
+        with text_tab:
+            selected = render_receipt_text(result, lines_key)
+        with translation_tab:
+            render_translation(result, state["receipt_key"])
+    with picture.container(key="rl_picture"):
+        render_receipt_image(result, proposal.evidence, selected, lines_key + "_field")
+
+
+@contextmanager
+def suggested_field(name: str, value: str | None) -> Iterator[None]:
+    """Mark a field whose value the rules could not find on the receipt."""
+    if value is not None:
+        yield
+        return
+    with st.container(key=f"rl_check_{name}"):
+        yield
+        st.caption(tr(f"Check {name}: missing or ambiguous evidence."))
+
+
+def render_fields(store: ExpenseStore, owner: str, data: bytes, result: ProcessedDocument) -> None:
+    state = st.session_state
+    proposal = state["receipt_proposal"]
     with st.container():
         already_saved = store.has_image(owner, data)
         if already_saved:
             st.info(tr("This image has already been saved in your account."))
         with st.form("receipt_review"):
-            merchant = st.text_input(
-                tr("Merchant / organization"),
-                value=proposal.merchant or "",
-                key="receipt_field_merchant",
-                max_chars=160,
-            )
-            purchased = st.text_input(
-                tr("Receipt date (YYYY-MM-DD)"),
-                value=proposal.purchased_on or "",
-                key="receipt_field_date",
-            )
-            amount = st.text_input(
-                tr("Total amount"), value=proposal.amount or "", key="receipt_field_amount"
-            )
+            with suggested_field("merchant", proposal.merchant):
+                merchant = st.text_input(
+                    tr("Merchant / organization"),
+                    value=proposal.merchant or "",
+                    key="receipt_field_merchant",
+                    max_chars=160,
+                )
+            with suggested_field("total", proposal.amount):
+                amount = st.text_input(
+                    tr("Total amount"), value=proposal.amount or "", key="receipt_field_amount"
+                )
+            currency_column, date_column = st.columns(2)
             currencies = ["Choose currency", *CURRENCIES]
-            currency = st.selectbox(
-                tr("Currency"),
-                currencies,
-                index=currencies.index(proposal.currency) if proposal.currency else 0,
-                format_func=option_labels(),
-                key="receipt_field_currency",
-            )
+            with currency_column, suggested_field("currency", proposal.currency):
+                currency = st.selectbox(
+                    tr("Currency"),
+                    currencies,
+                    index=currencies.index(proposal.currency) if proposal.currency else 0,
+                    format_func=option_labels(),
+                    key="receipt_field_currency",
+                )
+            with date_column, suggested_field("date", proposal.purchased_on):
+                purchased = st.text_input(
+                    tr("Receipt date (YYYY-MM-DD)"),
+                    value=proposal.purchased_on or "",
+                    key="receipt_field_date",
+                )
             category = st.selectbox(
                 tr("Category"),
                 CATEGORIES,
@@ -196,7 +245,10 @@ def render_review(store: ExpenseStore, owner: str, data: bytes, result: Processe
                 )
             )
             save = st.form_submit_button(
-                tr("Save expense"), disabled=already_saved or state.get("receipt_busy", False)
+                tr("Save expense"),
+                type="primary",
+                width="stretch",
+                disabled=already_saved or state.get("receipt_busy", False),
             )
         if save:
             try:
@@ -235,61 +287,74 @@ def render_review(store: ExpenseStore, owner: str, data: bytes, result: Processe
 def render_capture(store: ExpenseStore, owner: str) -> None:
     state = st.session_state
     busy = state.get("receipt_busy", False)
-    source = st.radio(
-        tr("Receipt source"),
-        ["Upload a receipt", "Try a demo receipt"],
-        format_func=option_labels(),
-        key="receipt_source",
-        disabled=busy,
+    setup = st.container(key="rl_setup").expander(
+        tr("Receipt and settings"), expanded="receipt_result" not in state
     )
-    if not state.get("receipt_explicit_language_v2"):
-        state["receipt_language"] = None
-        state["receipt_explicit_language_v2"] = True
-    language = st.selectbox(
-        tr("Language printed on receipt"),
-        list(LANGUAGES),
-        index=None,
-        placeholder=tr("Choose the language printed on the receipt"),
-        format_func=option_labels(LANGUAGES),
-        key="receipt_language",
-        disabled=busy,
-        help=tr(
-            "Choose the original receipt language. To translate it, use Translate receipt text after OCR."
-        ),
-    )
-    data = None
-    if source == "Try a demo receipt" and language in LANGUAGES:
-        sample_name = "korean-layout.png" if language == "korean" else f"{language}.png"
-        data = (PROJECT_ROOT / "samples/receipts" / sample_name).read_bytes()
-    elif source == "Upload a receipt":
-        st.caption(tr("Receipt JPEG, PNG or HEIC"))
-        uploaded = st.file_uploader(
-            "Receipt JPEG, PNG or HEIC",
-            label_visibility="collapsed",
-            type=["jpg", "jpeg", "png", "heic", "heif"],
-            key="receipt_upload",
+    options, upload = setup.columns([1, 1.15], gap="medium")
+    with options:
+        source = st.radio(
+            tr("Receipt source"),
+            ["Upload a receipt", "Try a demo receipt"],
+            format_func=option_labels(),
+            key="receipt_source",
             disabled=busy,
         )
-        if uploaded is not None:
-            try:
-                accept_upload(uploaded.file_id, "receipt_accepted_upload")
-                data = uploaded.getvalue()
-            except RequestLimitExceeded as error:
-                st.warning(tr(str(error)))
-    framing = st.radio(
-        tr("Receipt framing"),
-        ["Automatic", "Original", "Manual crop"],
-        horizontal=True,
-        format_func=option_labels(),
-        key="receipt_framing",
-        disabled=busy,
-    )
-    original = framing == "Original"
-    crop_box, crop_valid = (None, True)
-    if framing == "Manual crop" and data is not None:
-        crop_box, crop_valid = manual_crop(data, "receipt", busy)
-    if language is None:
-        st.info(tr("Choose Korean for a Korean receipt. No language model is selected by default."))
+        if not state.get("receipt_explicit_language_v2"):
+            state["receipt_language"] = None
+            state["receipt_explicit_language_v2"] = True
+        language = st.selectbox(
+            tr("Language printed on receipt"),
+            list(LANGUAGES),
+            index=None,
+            placeholder=tr("Choose the language printed on the receipt"),
+            format_func=option_labels(LANGUAGES),
+            key="receipt_language",
+            disabled=busy,
+            help=tr(
+                "Choose the original receipt language. To translate it, open the Translation tab after OCR."
+            ),
+        )
+        if language is None:
+            st.info(
+                tr("Choose Korean for a Korean receipt. No language model is selected by default.")
+            )
+        framing = st.radio(
+            tr("Receipt framing"),
+            ["Automatic", "Original", "Manual crop"],
+            horizontal=True,
+            format_func=option_labels(),
+            key="receipt_framing",
+            disabled=busy,
+        )
+        original = framing == "Original"
+        crop_box, crop_valid = (None, True)
+    with upload:
+        data = None
+        if source == "Try a demo receipt" and language in LANGUAGES:
+            sample_name = "korean-layout.png" if language == "korean" else f"{language}.png"
+            data = (PROJECT_ROOT / "samples/receipts" / sample_name).read_bytes()
+        elif source == "Upload a receipt":
+            st.caption(tr("Receipt JPEG, PNG or HEIC"))
+            uploaded = st.file_uploader(
+                "Receipt JPEG, PNG or HEIC",
+                label_visibility="collapsed",
+                type=["jpg", "jpeg", "png", "heic", "heif"],
+                key="receipt_upload",
+                disabled=busy,
+            )
+            if uploaded is not None:
+                try:
+                    accept_upload(uploaded.file_id, "receipt_accepted_upload")
+                    data = uploaded.getvalue()
+                except RequestLimitExceeded as error:
+                    st.warning(tr(str(error)))
+        if framing == "Manual crop" and data is not None:
+            crop_box, crop_valid = manual_crop(data, "receipt", busy)
+        elif data is not None and "receipt_result" not in state:
+            preview = cached_preview(data, "receipt")
+            crop_valid = preview is not None
+            if preview is not None:
+                st.image(preview, caption=tr("Original image"), width=320)
     key = (
         sha256(data).hexdigest() + str(language) + str(original) + str(crop_box)
         if data is not None
@@ -300,16 +365,18 @@ def render_capture(store: ExpenseStore, owner: str) -> None:
         state["receipt_key"] = key
         state["receipt_busy"] = False
         state["receipt_pending"] = False
-    st.caption(tr("One receipt · JPEG/PNG/HEIC · up to 10 MB and 20 megapixels"))
-    st.button(
-        tr("Read receipt"),
-        type="primary",
-        disabled=data is None
-        or language not in LANGUAGES
-        or not crop_valid
-        or state.get("receipt_busy", False),
-        on_click=request_receipt,
-    )
+    with options:
+        st.caption(tr("One receipt · JPEG/PNG/HEIC · up to 10 MB and 20 megapixels"))
+        st.button(
+            tr("Read receipt"),
+            type="primary",
+            disabled=data is None
+            or language not in LANGUAGES
+            or not crop_valid
+            or state.get("receipt_busy", False),
+            on_click=request_receipt,
+            width="stretch",
+        )
     if state.pop("receipt_pending", False):
         reset_draft()
         progress = st.empty()
@@ -336,7 +403,7 @@ def render_capture(store: ExpenseStore, owner: str) -> None:
 
 
 def render_ledger(store: ExpenseStore, owner: str) -> None:
-    st.subheader(tr("My expenses"))
+    st.title(tr("My expenses"), anchor=False)
     st.caption(
         tr(
             "Dates come from reviewed receipts. Amounts in different currencies are never combined or converted."
@@ -367,11 +434,10 @@ def render_ledger(store: ExpenseStore, owner: str) -> None:
         return
     totals, months = summaries(rows)
     st.write(tr("Totals for the selected filters"))
-    st.dataframe(
-        [{tr(key): value for key, value in row.items()} for row in totals],
-        hide_index=True,
-        width="stretch",
-    )
+    with st.container(horizontal=True, gap="large"):
+        for row in totals:
+            total = display_amount(parse_amount(row["Total"], row["Currency"]), row["Currency"])
+            st.metric(row["Currency"], total, width="content")
     st.write(tr("Monthly totals for the selected filters"))
     st.dataframe(
         [{tr(key): value for key, value in row.items()} for row in months],
@@ -403,7 +469,7 @@ def render_ledger(store: ExpenseStore, owner: str) -> None:
         tr("View saved receipt"),
         [r["id"] for r in rows],
         format_func=lambda identifier: next(
-            f"{r['purchased_on']} · {r['merchant']} · {format_amount(r['amount_minor'], r['currency'])} {r['currency']}"
+            f"{r['purchased_on']} · {r['merchant']} · {display_amount(r['amount_minor'], r['currency'])} {r['currency']}"
             for r in rows
             if r["id"] == identifier
         ),
@@ -421,18 +487,17 @@ def render_ledger(store: ExpenseStore, owner: str) -> None:
             st.rerun()
 
 
-def render_expenses() -> None:
-    st.title(APP_NAME)
-    st.caption(tr("Read a receipt, check the fields, and keep a personal expense record."))
+def render_expenses(account_slot: DeltaGenerator) -> None:
     try:
         store = get_store()
-        account = account_gate(store)
+        account = account_gate(store, account_slot)
         if account is None:
             return
         section = st.radio(
             tr("Expense workspace"),
             ["Add receipt", "My expenses"],
             horizontal=True,
+            label_visibility="collapsed",
             format_func=option_labels(),
             key="receipt_section",
             disabled=st.session_state.get("receipt_busy", False),
@@ -440,6 +505,7 @@ def render_expenses() -> None:
         if section == "Add receipt":
             render_capture(store, account[0])
         else:
-            render_ledger(store, account[0])
+            with st.container(key="rl_ledger"):
+                render_ledger(store, account[0])
     except (sqlite3.Error, OSError):
         st.error(tr("Expense storage is unavailable. Check the local data directory and retry."))

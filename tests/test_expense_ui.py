@@ -1,5 +1,6 @@
 import os
 import time
+from datetime import date
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
@@ -36,6 +37,8 @@ def signed_in(monkeypatch):
     app = AppTest.from_file(str(APP), default_timeout=15)
     app.session_state["auth_account"] = (owner, "receipt_demo")
     app.session_state["auth_started"] = time.time()
+    # The demo receipt has a fixed date; the default filter covers only the current month.
+    app.session_state["receipt_filter_start"] = date(2026, 1, 1)
     app.run()
     return app, store, owner
 
@@ -224,3 +227,25 @@ def test_interface_language_switch_preserves_receipt_result_and_source_language(
     app.radio(key="workspace").set_value("Document scanner").run()
     assert not app.exception
     assert app.selectbox(key="doc_language").label == "문서 언어"
+
+
+def test_landing_opens_the_scanner_without_an_account():
+    app = AppTest.from_file(str(APP), default_timeout=15).run()
+    app.button(key="rl_open_scanner").click().run()
+    assert not app.exception
+    assert app.radio(key="workspace").value == "Document scanner"
+    assert "auth_account" not in app.session_state
+
+
+def test_missing_field_is_marked_for_review(monkeypatch):
+    class NoTotalEngine:
+        def predict(self, image):
+            polygon = [[10, 10], [500, 10], [500, 40], [10, 40]]
+            return [{"rec_texts": ["DEMO CAFE"], "rec_scores": [0.9], "rec_polys": [polygon]}]
+
+    app, _, _ = signed_in(monkeypatch)
+    monkeypatch.setattr(model_cache, "create_engine", lambda lang: NoTotalEngine())
+    read_sample(app)
+    assert app.text_input(key="receipt_field_amount").value == ""
+    assert any(item.value.startswith("Check total") for item in app.caption)
+    assert not any(item.value.startswith("Check merchant") for item in app.caption)

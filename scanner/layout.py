@@ -54,6 +54,17 @@ def reading_rows(blocks: Iterable[TextBlock]) -> list[list[TextBlock]]:
     return [sorted(row, key=lambda b: geometry[id(b)][0]) for row in rows]
 
 
+def evidence_row(rows: list[list[TextBlock]], evidence: str) -> int | None:
+    """Find the row that a field suggestion quotes; a total may quote a label and value row."""
+    texts = [unicodedata.normalize("NFC", " ".join(b.text for b in row)).strip() for row in rows]
+    if evidence in texts:
+        return texts.index(evidence)
+    for index in range(1, len(texts)):
+        if f"{texts[index - 1]} / {texts[index]}" == evidence:
+            return index
+    return None
+
+
 def display_width(text: str) -> int:
     return sum(
         0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in {"W", "F"} else 1

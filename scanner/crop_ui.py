@@ -3,15 +3,15 @@
 from hashlib import sha256
 
 import cv2
+import numpy as np
 import streamlit as st
 
 from scanner.i18n import tr
 from scanner.imaging import load_image
 
 
-def manual_crop(
-    data: bytes, prefix: str, disabled: bool
-) -> tuple[tuple[int, int, int, int] | None, bool]:
+def cached_preview(data: bytes, prefix: str) -> np.ndarray | None:
+    """Decode an upload once per session, or show why it cannot be opened."""
     digest = sha256(data).hexdigest()
     cache_key = f"{prefix}_crop_preview"
     if st.session_state.get(cache_key + "_hash") != digest:
@@ -20,8 +20,17 @@ def manual_crop(
             st.session_state[cache_key + "_hash"] = digest
         except (ValueError, OSError) as error:
             st.error(tr(str(error)))
-            return None, False
-    image = st.session_state[cache_key]
+            return None
+    return st.session_state[cache_key]
+
+
+def manual_crop(
+    data: bytes, prefix: str, disabled: bool
+) -> tuple[tuple[int, int, int, int] | None, bool]:
+    image = cached_preview(data, prefix)
+    if image is None:
+        return None, False
+    digest = sha256(data).hexdigest()
     st.caption(
         tr(
             "Move the range handles to keep only the receipt. The green box shows the selected area."

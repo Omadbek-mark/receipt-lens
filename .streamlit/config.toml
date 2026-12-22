@@ -5,10 +5,19 @@ address = "127.0.0.1"
 [browser]
 gatherUsageStats = false
 
+[client]
+toolbarMode = "minimal"
+
 [theme]
 base = "light"
-primaryColor = "#225847"
-backgroundColor = "#FBF9F3"
-secondaryBackgroundColor = "#EEECE3"
-textColor = "#22352D"
-font = "sans serif"
+primaryColor = "#1D3FD8"
+backgroundColor = "#E6EBF4"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#0E1630"
+linkColor = "#1D3FD8"
+borderColor = "#8592AE"
+showWidgetBorder = true
+baseRadius = "10px"
+buttonRadius = "10px"
+font = "Onest, 'Noto Sans KR', system-ui, sans-serif"
+codeFont = "'IBM Plex Mono', ui-monospace, monospace"

@@ -53,6 +53,42 @@ def _translate(message: str, language: str) -> str:
 
 # Each pair contains Uzbek and Korean in that order.
 MESSAGES = {
+    "Read the receipt, keep the expense": (
+        "Chekni o‘qing, xarajatni saqlang",
+        "영수증을 읽고 지출을 기록하세요",
+    ),
+    "Upload a photo. ReceiptLens reads the text, you check it, and the expense is saved to your account.": (
+        "Rasmini yuklang. ReceiptLens matnni o‘qiydi, siz tekshirasiz, xarajat hisobingizga yoziladi.",
+        "사진을 올리면 ReceiptLens가 텍스트를 읽습니다. 확인하면 지출이 계정에 저장됩니다.",
+    ),
+    "Just need the text? Open the document scanner without an account.": (
+        "Faqat matn kerakmi? Hujjat skanerini hisobsiz oching.",
+        "텍스트만 필요하세요? 로그인 없이 문서 스캐너를 사용하세요.",
+    ),
+    "Move the lens over the receipt": (
+        "Linzani chek ustida yurgizib ko‘ring",
+        "영수증 위로 돋보기를 움직여 보세요",
+    ),
+    "Drop a photo here": (
+        "Rasmni shu yerga tashlang",
+        "사진을 여기에 놓으세요",
+    ),
+    "Choose a file": (
+        "Fayl tanlash",
+        "파일 선택",
+    ),
+    "Receipt and settings": (
+        "Chek va sozlamalar",
+        "영수증 및 설정",
+    ),
+    "Expense fields": (
+        "Ma’lumotlar",
+        "지출 정보",
+    ),
+    "Show on the receipt": (
+        "Chekda ko‘rsatish",
+        "영수증에서 보기",
+    ),
     "Too many requests. Try again later.": (
         "So‘rovlar soni oshib ketdi. Keyinroq qayta urining.",
         "요청이 너무 많습니다. 나중에 다시 시도하세요.",
@@ -60,11 +96,10 @@ MESSAGES = {
     "Workspace": ("Ish maydoni", "작업 공간"),
     "Receipt expenses": ("Chek xarajatlari", "영수증 지출"),
     "Document scanner": ("Hujjat skaneri", "문서 스캐너"),
-    "Straighten a page. Read its text. Keep it local.": (
-        "Sahifani tekislang va matnni qurilmangizda o‘qing.",
-        "문서를 보정하고 기기에서 텍스트를 읽으세요.",
+    "Straighten a page. Read its text.": (
+        "Sahifani tekislang va matnini o‘qing.",
+        "문서를 보정하고 텍스트를 읽으세요.",
     ),
-    "Your document": ("Hujjatingiz", "내 문서"),
     "Document source": ("Hujjat manbasi", "문서 원본"),
     "Upload an image": ("Rasm yuklash", "이미지 업로드"),
     "Try a sample": ("Namuna bilan sinash", "예제 사용"),
@@ -85,9 +120,9 @@ MESSAGES = {
         "문서 테두리가 잘못 감지되면 선택하세요.",
     ),
     "Clear session": ("Sessiyani tozalash", "세션 초기화"),
-    "Images are processed on this computer. No cloud OCR API or document database.": (
-        "Rasmlar shu qurilmada qayta ishlanadi va bazaga yozilmaydi.",
-        "이미지는 이 기기에서 처리되며 데이터베이스에 저장되지 않습니다.",
+    "Images are processed on our server and are not saved to the database.": (
+        "Rasmlar serverimizda qayta ishlanadi va bazaga yozilmaydi.",
+        "이미지는 서버에서 처리되며 데이터베이스에 저장되지 않습니다.",
     ),
     "The first use of a language may download model files.": (
         "Til birinchi marta ishlatilganda model yuklanishi mumkin.",
@@ -181,33 +216,6 @@ MESSAGES = {
     ),
     "Signed in as {username}": ("{username} hisobi faol", "{username}님으로 로그인했습니다"),
     "Sign out": ("Chiqish", "로그아웃"),
-    "Sign in to save reviewed receipts and view your own expenses. Scanner-only mode is also available.": (
-        "Cheklarni "
-        "saqlash "
-        "va "
-        "xarajatlarni "
-        "ko‘rish "
-        "uchun "
-        "kiring. "
-        "Hujjat "
-        "skaneridan "
-        "hisobsiz "
-        "foydalanish "
-        "mumkin.",
-        "영수증을 "
-        "저장하고 "
-        "내 "
-        "지출을 "
-        "보려면 "
-        "로그인하세요. "
-        "문서 "
-        "스캐너는 "
-        "로그인 "
-        "없이 "
-        "사용할 "
-        "수 "
-        "있습니다.",
-    ),
     "Sign in": ("Kirish", "로그인"),
     "Create account": ("Hisob yaratish", "계정 만들기"),
     "Username": ("Foydalanuvchi nomi", "사용자 이름"),
@@ -242,8 +250,6 @@ MESSAGES = {
         "saqlanadi.",
         "OCR은 AI를 사용합니다. 제안된 항목과 카테고리를 확인하세요. 확인 후 저장됩니다.",
     ),
-    "Evidence for field suggestions": ("Takliflar asosi", "항목 제안 근거"),
-    "Confirm expense fields": ("Xarajat ma’lumotlarini tasdiqlash", "지출 정보 확인"),
     "This image has already been saved in your account.": (
         "Bu rasm hisobingizda saqlangan.",
         "이 이미지는 이미 내 계정에 저장되어 있습니다.",
@@ -315,19 +321,9 @@ MESSAGES = {
         "Chek yozilgan tilni tanlang",
         "영수증에 적힌 언어를 선택하세요",
     ),
-    "Choose the original receipt language. To translate it, use Translate receipt text after OCR.": (
-        "Chekning "
-        "asl "
-        "tilini "
-        "tanlang. "
-        "O‘qilgach, "
-        "«Chek "
-        "matnini "
-        "tarjima "
-        "qilish» "
-        "bo‘limidan "
-        "foydalaning.",
-        "영수증 원문 언어를 선택하세요. OCR 후 영수증 텍스트 번역에서 번역할 수 있습니다.",
+    "Choose the original receipt language. To translate it, open the Translation tab after OCR.": (
+        "Chekning asl tilini tanlang. O‘qilgach, «Tarjima» bo‘limidan foydalaning.",
+        "영수증 원문 언어를 선택하세요. OCR 후 번역 탭에서 번역할 수 있습니다.",
     ),
     "Receipt JPEG, PNG or HEIC": (
         "Chek rasmi (JPEG, PNG yoki HEIC)",
@@ -378,10 +374,6 @@ MESSAGES = {
         "이 지출과 저장된 영수증 이미지를 삭제합니다.",
     ),
     "Delete expense": ("Xarajatni o‘chirish", "지출 삭제"),
-    "Read a receipt, check the fields, and keep a personal expense record.": (
-        "Chekni o‘qing, ma’lumotlarni tekshiring va xarajatlaringizni saqlang.",
-        "영수증을 읽고 정보를 확인한 뒤 개인 지출을 기록하세요.",
-    ),
     "Expense workspace": ("Xarajatlar bo‘limi", "지출 관리"),
     "Add receipt": ("Chek qo‘shish", "영수증 추가"),
     "Expense storage is unavailable. Check the local data directory and retry.": (
@@ -426,7 +418,6 @@ MESSAGES = {
         "가로와 세로를 각각 최소 32픽셀로 유지하세요.",
     ),
     "Manual crop preview": ("Qo‘lda qirqish ko‘rinishi", "수동 자르기 미리보기"),
-    "Translate receipt text": ("Chek matnini tarjima qilish", "영수증 텍스트 번역"),
     "Translation uses Google Gemini. Only the text below is sent after you request it; the receipt image is not sent. Source OCR and saved expense values remain separate.": (
         "Tarjima "
         "Google "
@@ -697,10 +688,6 @@ MESSAGES = {
     "Translation changed receipt numbers. No translation was accepted.": (
         "Tarjima chek raqamlarini o‘zgartirdi. Natija bekor qilindi.",
         "번역에서 영수증 숫자가 바뀌어 결과를 적용하지 않았습니다.",
-    ),
-    "Explicit currency marker in receipt text.": (
-        "Chek matnida valyuta ko‘rsatilgan.",
-        "영수증 텍스트에 통화 표시가 있습니다.",
     ),
     "Check merchant: missing or ambiguous evidence.": (
         "Sotuvchini tekshiring. Ma’lumot yetishmaydi yoki noaniq.",
